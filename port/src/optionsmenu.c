@@ -388,6 +388,7 @@ struct menudialogdef g_ExtendedMouseMenuDialog = {
 
 static MenuItemHandlerResult menuhandlerStickSpeed(s32 operation, struct menuitem *item, union handlerdata *data);
 static MenuItemHandlerResult menuhandlerStickDeadzone(s32 operation, struct menuitem *item, union handlerdata *data);
+static MenuItemHandlerResult menuhandlerStickCurve(s32 operation, struct menuitem *item, union handlerdata *data);
 
 struct menuitem g_ExtendedStickMenuItems[] = {
 	{
@@ -463,6 +464,14 @@ struct menuitem g_ExtendedStickMenuItems[] = {
 		menuhandlerStickDeadzone,
 	},
 	{
+		MENUITEMTYPE_SLIDER,
+		0,
+		MENUITEMFLAG_LITERAL_TEXT | MENUITEMFLAG_SLIDER_WIDE,
+		(uintptr_t)"Response Curve",
+		10,
+		menuhandlerStickCurve,
+	},
+	{
 		MENUITEMTYPE_SEPARATOR,
 		0,
 		0,
@@ -511,6 +520,21 @@ static MenuItemHandlerResult menuhandlerStickDeadzone(s32 operation, struct menu
 		break;
 	case MENUOP_SET:
 		inputControllerSetAxisDeadzone(g_ExtMenuPlayer, stick, axis, (f32)data->slider.value / 32.f);
+		break;
+	}
+
+	return 0;
+}
+
+// 0 is a straight line; higher makes small stick movements finer
+static MenuItemHandlerResult menuhandlerStickCurve(s32 operation, struct menuitem *item, union handlerdata *data)
+{
+	switch (operation) {
+	case MENUOP_GETSLIDER:
+		data->slider.value = inputControllerGetResponseCurve(g_ExtMenuPlayer) * 10.f + 0.5f;
+		break;
+	case MENUOP_SET:
+		inputControllerSetResponseCurve(g_ExtMenuPlayer, (f32)data->slider.value / 10.f);
 		break;
 	}
 
