@@ -925,6 +925,19 @@ void bmoveProcessInput(bool allowc1x, bool allowc1y, bool allowc1buttons, bool i
 #ifndef PLATFORM_N64
 	c2stickx = allowc1x ? (s8) joyGetRStickX(contpad1) : 0;
 	c2sticky = allowc1y ? (s8) joyGetRStickY(contpad1) : 0;
+
+	// "Ext" turns and looks with one stick (c1) and walks and strafes with the
+	// other (c2). The classic layout ("Ext 1") swaps the two sticks' left/right
+	// directions, so the movement stick turns and the look stick strafes. While
+	// aiming, the look stick keeps both directions so it still moves the
+	// crosshair freely.
+	if (controlmode == CONTROLMODE_PC
+			&& PLAYER_EXTCFG().extsticklayout == EXTSTICKLAYOUT_CLASSIC
+			&& !g_Vars.currentplayer->insightaimmode) {
+		const s8 tmpx = c1stickx;
+		c1stickx = c2stickx;
+		c2stickx = tmpx;
+	}
 #endif
 
 	c1buttons = allowc1buttons ? joyGetButtons(contpad1, 0xffffffff) : 0;

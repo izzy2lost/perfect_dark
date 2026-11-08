@@ -722,6 +722,11 @@
 #define CONTROLMODE_PC 8 // "pc port" controls; enabled in the .ini file
 #define CONTROLMODE_NA 9 // dummy controls for remote players
 
+// Stick layouts for CONTROLMODE_PC, shown in the menu as "Ext 1" and "Ext 2".
+// Directions are for the default "Swap Sticks" setting.
+#define EXTSTICKLAYOUT_CLASSIC   0 // left: walk + turn,   right: look + strafe
+#define EXTSTICKLAYOUT_TWINSTICK 1 // left: walk + strafe, right: look + turn
+
 #define COUNTDOWNTIMERREASON_AI        0x01
 #define COUNTDOWNTIMERREASON_NOCONTROL 0x10
 

@@ -6175,6 +6175,7 @@ struct extplayerconfig {
 	u32 crosshairsize;
 	s32 crosshairhealth;
 	s32 usereloads;
+	s32 extsticklayout; // EXTSTICKLAYOUT_*, only used by the "Ext" control style
 };
 
 struct setupblock {
