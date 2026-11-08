@@ -102,6 +102,26 @@ static void gameInit(void)
 	}
 }
 
+void mainSaveConfig(void)
+{
+	inputSaveBinds();
+	configSave(CONFIG_PATH);
+}
+
+#ifdef ANDROID
+// Android rarely lets the app exit cleanly: it is backgrounded and later
+// killed, so cleanup() never runs. Save whenever the app leaves the screen
+// instead, or every settings change is lost when the app closes.
+static int mainAppEventWatch(void *userdata, SDL_Event *event)
+{
+	if (event->type == SDL_APP_WILLENTERBACKGROUND || event->type == SDL_APP_TERMINATING) {
+		sysLogPrintf(LOG_NOTE, "app leaving foreground, saving config");
+		mainSaveConfig();
+	}
+	return 0;
+}
+#endif
+
 static void cleanup(void)
 {
 	sysLogPrintf(LOG_NOTE, "shutdown");
@@ -245,6 +265,9 @@ int main(int argc, const char **argv)
 	}
 
 	atexit(cleanup);
+#ifdef ANDROID
+	SDL_AddEventWatch(mainAppEventWatch, NULL);
+#endif
 
 	bootCreateSched();
 
@@ -321,6 +344,6 @@ PD_CONSTRUCTOR static void gameConfigInit(void)
 		configRegisterUInt(strFmt("Game.Player%d.CrosshairColour", i), &g_PlayerExtCfg[j].crosshaircolour, 0, 0xFFFFFFFF);
 		configRegisterUInt(strFmt("Game.Player%d.CrosshairSize", i), &g_PlayerExtCfg[j].crosshairsize, 0, 4);
 		configRegisterInt(strFmt("Game.Player%d.CrosshairHealth", i), &g_PlayerExtCfg[j].crosshairhealth, 0, CROSSHAIR_HEALTH_ON_WHITE);
-		configRegisterInt(strFmt("Game.Player%d.UseKeyReloads", i), &g_PlayerExtCfg[j].usereloads, 0, false);
+		configRegisterInt(strFmt("Game.Player%d.UseKeyReloads", i), &g_PlayerExtCfg[j].usereloads, 0, 1);
 	}
 }

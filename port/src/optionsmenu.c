@@ -1915,11 +1915,22 @@ struct menuitem g_ExtendedMenuItems[] = {
 	{ MENUITEMTYPE_END },
 };
 
+static s32 menudialogExtended(s32 operation, struct menudialogdef *dialogdef, union handlerdata *data)
+{
+	// Write settings out as soon as the user leaves the menu, rather than
+	// relying on the app exiting cleanly (which Android rarely does).
+	if (operation == MENUOP_CLOSE) {
+		mainSaveConfig();
+	}
+
+	return 0;
+}
+
 struct menudialogdef g_ExtendedMenuDialog = {
 	MENUDIALOGTYPE_DEFAULT,
 	(uintptr_t)"Extended Options",
 	g_ExtendedMenuItems,
-	NULL,
+	menudialogExtended,
 	MENUDIALOGFLAG_LITERAL_TEXT,
 	NULL,
 };
