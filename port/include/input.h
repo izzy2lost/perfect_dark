@@ -155,6 +155,8 @@ f32 inputControllerGetAxisScale(s32 cidx, s32 stick, s32 axis);
 void inputControllerSetAxisScale(s32 cidx, s32 stick, s32 axis, f32 value);
 
 // get/set deadzone for a given player
+f32 inputControllerGetResponseCurve(s32 cidx);
+void inputControllerSetResponseCurve(s32 cidx, f32 value);
 f32 inputControllerGetAxisDeadzone(s32 cidx, s32 stick, s32 axis);
 void inputControllerSetAxisDeadzone(s32 cidx, s32 stick, s32 axis, f32 value);
 

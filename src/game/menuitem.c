@@ -30,6 +30,10 @@
 #define MENU_KEYBOARD_ROWS 5
 #endif
 
+#ifndef PLATFORM_N64
+extern s32 g_ControlStyleFocusedExtLayout; // mainmenu.c
+#endif
+
 u8 g_MpSelectedPlayersForStats[MAX_PLAYERS];
 
 #if VERSION >= VERSION_NTSC_1_0
@@ -4508,7 +4512,7 @@ Gfx *menuitemControllerRender(Gfx *gdl, struct menurendercontext *context)
 
 	if (g_Menus[g_MpPlayerNum].main.controlmode == CONTROLMODE_PC) {
 		sprintf(text, langGet(L_MPWEAPONS_213), // "Control Style %s %s"
-				"Ext",
+				g_ControlStyleFocusedExtLayout == EXTSTICKLAYOUT_CLASSIC ? "Ext 1" : "Ext 2",
 				langGet(L_MPWEAPONS_215)); // "(Two-Handed)"
 	} else if (g_Menus[g_MpPlayerNum].main.controlmode >= CONTROLMODE_21) {
 		sprintf(text, langGet(L_MPWEAPONS_213), // "Control Style %s %s"
@@ -4537,10 +4541,15 @@ Gfx *menuitemControllerRender(Gfx *gdl, struct menurendercontext *context)
 #endif
 		gdl = text0f153628(gdl);
 		gdl = textRenderProjected(gdl, &x, &y,
-				"PC Port control scheme.\n"
-				"Only change to another control scheme\n"
-				"if you want to use original N64 controls.\n\n"
-				"See Extended Key Bindings for more info.",
+				g_ControlStyleFocusedExtLayout == EXTSTICKLAYOUT_CLASSIC
+				? "Twin-stick, classic layout.\n"
+				  "Left stick: walk and turn.\n"
+				  "Right stick: look up/down and strafe.\n\n"
+				  "Stick settings: Extended Options."
+				: "Twin-stick, modern layout.\n"
+				  "Left stick: walk and strafe.\n"
+				  "Right stick: look and turn.\n\n"
+				  "Stick settings: Extended Options.",
 				g_CharsHandelGothicSm, g_FontHandelGothicSm, colour, viGetWidth(), viGetHeight(), 0, 0);
 		gdl = text0f153780(gdl);
 	} else if (g_Menus[g_MpPlayerNum].main.controlmode >= CONTROLMODE_21) {

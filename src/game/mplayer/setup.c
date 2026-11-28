@@ -26,6 +26,7 @@
 #include "types.h"
 #ifndef PLATFORM_N64
 #include "net/net.h"
+#include "config.h"
 #include "system.h"
 #include "input.h"
 #include "mpsetups.h"
@@ -271,20 +272,34 @@ MenuItemHandlerResult menuhandlerMpControlStyle(s32 operation, struct menuitem *
 
 	switch (operation) {
 	case MENUOP_GETOPTIONCOUNT:
-		data->dropdown.value = 5;
+		// 1.1-1.4, then the port's "Ext" style in its two stick layouts
+		data->dropdown.value = 6;
 		break;
 	case MENUOP_GETOPTIONTEXT:
-		return (intptr_t) ((data->dropdown.value == 4) ? "Ext" : langGet(labels[data->dropdown.value]));
+		if (data->dropdown.value == 4) {
+			return (intptr_t) "Ext 1";
+		} else if (data->dropdown.value == 5) {
+			return (intptr_t) "Ext 2";
+		}
+		return (intptr_t) langGet(labels[data->dropdown.value]);
 	case MENUOP_SET:
-		optionsSetControlMode(g_MpPlayerNum, (data->dropdown.value == 4 ? CONTROLMODE_PC : data->dropdown.value));
+		optionsSetControlMode(g_MpPlayerNum, (data->dropdown.value >= 4 ? CONTROLMODE_PC : data->dropdown.value));
 #ifndef PLATFORM_N64
-		g_PlayerExtCfg[g_MpPlayerNum & 3].extcontrols = (data->dropdown.value == 4);
+		if (g_PlayerExtCfg[g_MpPlayerNum & 3].extcontrols != (data->dropdown.value >= 4)) {
+			// Ext and the N64 styles need different button layouts
+			inputSetDefaultKeyBinds(g_MpPlayerNum & 3, data->dropdown.value < 4);
+		}
+		g_PlayerExtCfg[g_MpPlayerNum & 3].extcontrols = (data->dropdown.value >= 4);
+		if (data->dropdown.value >= 4) {
+			g_PlayerExtCfg[g_MpPlayerNum & 3].extsticklayout = data->dropdown.value - 4;
+		}
+		mainSaveConfig();
 #endif
 		break;
 	case MENUOP_GETSELECTEDINDEX:
 		data->dropdown.value = optionsGetControlMode(g_MpPlayerNum);
 		if (data->dropdown.value == CONTROLMODE_PC) {
-			data->dropdown.value = 4;
+			data->dropdown.value = 4 + (g_PlayerExtCfg[g_MpPlayerNum & 3].extsticklayout == EXTSTICKLAYOUT_TWINSTICK);
 		}
 		break;
 	}

@@ -13,6 +13,8 @@
 #include "system.h"
 #include "fs.h"
 #include "game/options.h"
+#include "bss.h"
+#include "data.h"
 
 #if !SDL_VERSION_ATLEAST(2, 0, 14)
 // this was added in 2.0.14
@@ -26,6 +28,10 @@
 #define TRIG_THRESHOLD (30 * 256)
 #define DEFAULT_DEADZONE 4096
 #define DEFAULT_DEADZONE_RY 6144
+// How much of the stick's range follows a squared curve instead of a straight
+// line: 0 = linear (the old behaviour), 1 = fully squared. Higher values make
+// small movements finer for aiming while full tilt stays full speed.
+#define DEFAULT_RESPONSE_CURVE 0.5f
 
 #define WHEEL_UP_MASK SDL_BUTTON(VK_MOUSE_WHEEL_UP - VK_MOUSE_BEGIN + 1)
 #define WHEEL_DN_MASK SDL_BUTTON(VK_MOUSE_WHEEL_DN - VK_MOUSE_BEGIN + 1)
@@ -44,6 +50,7 @@ static SDL_GameController *pads[INPUT_MAX_CONTROLLERS];
 	}, \
 	.sens = { 1.f, 1.f, 1.f, 1.f }, \
 	.deadzone = { DEFAULT_DEADZONE, DEFAULT_DEADZONE, DEFAULT_DEADZONE, DEFAULT_DEADZONE_RY }, \
+	.curve = DEFAULT_RESPONSE_CURVE, \
 	.stickCButtons = 0, \
 	.swapSticks = 1, \
 	.deviceIndex = -1, \
@@ -56,6 +63,7 @@ static struct controllercfg {
 	u32 axisMap[2][2];
 	f32 sens[4];
 	s32 deadzone[4];
+	f32 curve;
 	s32 stickCButtons;
 	s32 swapSticks;
 	s32 deviceIndex;
@@ -429,10 +437,66 @@ static inline void inputCloseAllControllers(void)
 	connectedMask = 1; // always report first controller as connected
 }
 
+// Whether an SDL game controller should be handed a player slot automatically.
+// Android TV boxes expose their remote and several system input devices (the
+// Shield's "virtual-search", "shield-ask-remote", ...) as game controllers.
+// Taking them in the order SDL lists them gave player 1 the TV remote and
+// pushed the real gamepads down to players 3 and 4.
+static s32 inputIsPlayerGamepad(SDL_GameController *ctrl)
+{
+#ifdef ANDROID
+	static const char *ignored[] = { "virtual", "remote", "search", "ipcontrol", "shield-ask" };
+	const char *name = SDL_GameControllerName(ctrl);
+	char lower[256] = "";
+
+	if (name) {
+		u32 i;
+		for (i = 0; name[i] && i < sizeof(lower) - 1; ++i) {
+			lower[i] = (name[i] >= 'A' && name[i] <= 'Z') ? name[i] - 'A' + 'a' : name[i];
+		}
+		lower[i] = '\0';
+	}
+
+	for (u32 i = 0; i < sizeof(ignored) / sizeof(ignored[0]); ++i) {
+		if (strstr(lower, ignored[i])) {
+			return 0;
+		}
+	}
+
+	// A gamepad has two sticks, or is at least a controller model SDL
+	// recognises (a d-pad-only pad or an arcade stick). Anything else here is
+	// a button-only device such as a remote.
+	SDL_Joystick *joy = SDL_GameControllerGetJoystick(ctrl);
+	if (!joy) {
+		return 0;
+	}
+	if (SDL_JoystickNumAxes(joy) < 4) {
+		const SDL_GameControllerType type = SDL_GameControllerGetType(ctrl);
+		if (type == SDL_CONTROLLER_TYPE_UNKNOWN || type == SDL_CONTROLLER_TYPE_VIRTUAL) {
+			return 0;
+		}
+	}
+#endif
+	return 1;
+}
+
+// Opens joystick jidx if it is a gamepad a player should get. Returns NULL for
+// devices such as TV remotes, which stay usable for the Android UI.
+static SDL_GameController *inputOpenPlayerGamepad(const s32 jidx)
+{
+	SDL_GameController *ctrl = SDL_GameControllerOpen(jidx);
+	if (ctrl && !inputIsPlayerGamepad(ctrl)) {
+		sysLogPrintf(LOG_NOTE, "input: not giving '%d: (%s)' a player slot", jidx, SDL_GameControllerName(ctrl));
+		SDL_GameControllerClose(ctrl);
+		ctrl = NULL;
+	}
+	return ctrl;
+}
+
 static inline s32 inputTryController(const s32 cidx, const s32 jidx)
 {
 	if (!pads[cidx]) {
-		pads[cidx] = SDL_GameControllerOpen(jidx);
+		pads[cidx] = inputOpenPlayerGamepad(jidx);
 		if (pads[cidx]) {
 			inputInitController(cidx, jidx);
 			return 1;
@@ -553,7 +617,7 @@ static int inputEventFilter(void *data, SDL_Event *event)
 			}
 			for (s32 i = firstController; i < INPUT_MAX_CONTROLLERS; ++i) {
 				if (!pads[i]) {
-					pads[i] = SDL_GameControllerOpen(event->cdevice.which);
+					pads[i] = inputOpenPlayerGamepad(event->cdevice.which);
 					if (pads[i]) {
 						inputInitController(i, event->cdevice.which);
 					}
@@ -856,7 +920,7 @@ static inline s32 inputBindPressed(const s32 idx, const u32 ck)
 	return 0;
 }
 
-static inline s32 inputAxisScale(s32 x, const s32 deadzone, const f32 scale)
+static inline s32 inputAxisScale(s32 x, const s32 deadzone, const f32 scale, const f32 curve)
 {
 	if (abs(x) < deadzone) {
 		return 0;
@@ -868,10 +932,34 @@ static inline s32 inputAxisScale(s32 x, const s32 deadzone, const f32 scale)
 			x -= deadzone;
 		}
 		x = x * 32768 / (32768 - deadzone);
+		// response curve: blend the linear position with its square
+		if (curve > 0.f) {
+			const f32 n = (f32)abs(x) / 32768.f;
+			const f32 shaped = n * (1.f - curve) + n * n * curve;
+			x = (s32)((x < 0 ? -shaped : shaped) * 32768.f);
+		}
 		// scale with sensitivity
 		x *= scale;
 		return (x > 32767) ? 32767 : ((x < -32768) ? -32768 : x);
 	}
+}
+
+// The control style of whoever is holding controller idx. Styles are stored per
+// player config, not per controller, and solo and co-op keep theirs in configs
+// 4 and 5, so optionsGetControlMode(idx) reads the wrong player there.
+static s32 inputControlModeForController(s32 idx)
+{
+	for (s32 i = 0; i < MAX_PLAYERS; ++i) {
+		if (g_Vars.players[i]) {
+			const s32 mpindex = g_Vars.playerstats[i].mpindex;
+			if (optionsGetContpadNum1(mpindex) == idx) {
+				return optionsGetControlMode(mpindex);
+			}
+		}
+	}
+
+	// nobody is playing (e.g. the title menus): use the saved preference
+	return g_PlayerExtCfg[idx % MAX_LOCAL_PLAYERS].extcontrols ? CONTROLMODE_PC : CONTROLMODE_11;
 }
 
 s32 inputReadController(s32 idx, OSContPad *npad)
@@ -941,7 +1029,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 	// every N64 control style (1.1-2.4) walks and turns with stick and never reads rstick. Since
 	// SwapSticks is on by default, reading axisMap[0] unconditionally would put movement on the
 	// right stick as soon as the player picks an N64 style.
-	const s32 aim = (optionsGetControlMode(idx) == CONTROLMODE_PC) ? 0 : 1;
+	const s32 aim = (inputControlModeForController(idx) == CONTROLMODE_PC) ? 0 : 1;
 	const s32 move = aim ^ 1;
 
 	s32 stickX = SDL_GameControllerGetAxis(pads[idx], cfg->axisMap[aim][0]);
@@ -949,10 +1037,10 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 	s32 rstickX = SDL_GameControllerGetAxis(pads[idx], cfg->axisMap[move][0]);
 	s32 rstickY = SDL_GameControllerGetAxis(pads[idx], cfg->axisMap[move][1]);
 
-	stickX = inputAxisScale(stickX, cfg->deadzone[cfg->axisMap[aim][0]], cfg->sens[cfg->axisMap[aim][0]]);
-	stickY = inputAxisScale(stickY, cfg->deadzone[cfg->axisMap[aim][1]], cfg->sens[cfg->axisMap[aim][1]]);
-	rstickX = inputAxisScale(rstickX, cfg->deadzone[cfg->axisMap[move][0]], cfg->sens[cfg->axisMap[move][0]]);
-	rstickY = inputAxisScale(rstickY, cfg->deadzone[cfg->axisMap[move][1]], cfg->sens[cfg->axisMap[move][1]]);
+	stickX = inputAxisScale(stickX, cfg->deadzone[cfg->axisMap[aim][0]], cfg->sens[cfg->axisMap[aim][0]], cfg->curve);
+	stickY = inputAxisScale(stickY, cfg->deadzone[cfg->axisMap[aim][1]], cfg->sens[cfg->axisMap[aim][1]], cfg->curve);
+	rstickX = inputAxisScale(rstickX, cfg->deadzone[cfg->axisMap[move][0]], cfg->sens[cfg->axisMap[move][0]], cfg->curve);
+	rstickY = inputAxisScale(rstickY, cfg->deadzone[cfg->axisMap[move][1]], cfg->sens[cfg->axisMap[move][1]], cfg->curve);
 
 	if (!npad->stick_x && stickX) {
 		npad->stick_x = stickX / 0x100;
@@ -1139,6 +1227,16 @@ f32 inputControllerGetAxisScale(s32 cidx, s32 stick, s32 axis)
 void inputControllerSetAxisScale(s32 cidx, s32 stick, s32 axis, f32 value)
 {
 	padsCfg[cidx].sens[stick * 2 + axis] = value;
+}
+
+f32 inputControllerGetResponseCurve(s32 cidx)
+{
+	return padsCfg[cidx].curve;
+}
+
+void inputControllerSetResponseCurve(s32 cidx, f32 value)
+{
+	padsCfg[cidx].curve = value;
 }
 
 f32 inputControllerGetAxisDeadzone(s32 cidx, s32 stick, s32 axis)
@@ -1651,6 +1749,7 @@ PD_CONSTRUCTOR static void inputConfigInit(void)
 		configRegisterFloat(strFmt("%s.LStickScaleY", secname), &padsCfg[c].sens[1], -10.f, 10.f);
 		configRegisterFloat(strFmt("%s.RStickScaleX", secname), &padsCfg[c].sens[2], -10.f, 10.f);
 		configRegisterFloat(strFmt("%s.RStickScaleY", secname), &padsCfg[c].sens[3], -10.f, 10.f);
+		configRegisterFloat(strFmt("%s.StickResponseCurve", secname), &padsCfg[c].curve, 0.f, 1.f);
 		configRegisterInt(strFmt("%s.StickCButtons", secname), &padsCfg[c].stickCButtons, 0, 1);
 		configRegisterInt(strFmt("%s.CancelCButtons", secname), &padsCfg[c].cancelCButtons, 0, 1);
 		configRegisterInt(strFmt("%s.SwapSticks", secname), &padsCfg[c].swapSticks, 0, 1);

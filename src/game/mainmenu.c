@@ -35,6 +35,8 @@
 #include "types.h"
 #ifndef PLATFORM_N64
 #include "net/net.h"
+#include "config.h"
+#include "input.h"
 #endif
 
 u8 g_InventoryWeapon;
@@ -87,6 +89,18 @@ u16 g_ControlStyleOptions[] = {
 	L_OPTIONS_246, // "2.4"
 };
 
+#ifndef PLATFORM_N64
+// Which "Ext" layout the control style list has focused, for the help panel
+// (main.controlmode itself stays CONTROLMODE_PC for both).
+s32 g_ControlStyleFocusedExtLayout = EXTSTICKLAYOUT_TWINSTICK;
+
+// The port's "Ext" control style comes in two stick layouts, listed after the
+// eight N64 styles as "Ext 1" and "Ext 2". Both are CONTROLMODE_PC underneath.
+#define NUM_CONTROLSTYLE_OPTIONS 10
+#else
+#define NUM_CONTROLSTYLE_OPTIONS 8
+#endif
+
 MenuItemHandlerResult menuhandlerControlStyleImpl(s32 operation, struct menuitem *item, union handlerdata *data, s32 mpindex)
 {
 	u16 categories[] = {
@@ -100,14 +114,16 @@ MenuItemHandlerResult menuhandlerControlStyleImpl(s32 operation, struct menuitem
 
 	switch (operation) {
 	case MENUOP_GETOPTIONCOUNT:
-		data->list.value = 9;
+		data->list.value = NUM_CONTROLSTYLE_OPTIONS;
 		break;
 	case MENUOP_GETOPTGROUPCOUNT:
 		data->list.value = 3;
 		break;
 	case MENUOP_GETOPTIONTEXT:
-		if (data->list.value > 7) {
-			return (uintptr_t) "Ext";
+		if (data->list.value == CONTROLMODE_PC) {
+			return (uintptr_t) "Ext 1";
+		} else if (data->list.value > CONTROLMODE_PC) {
+			return (uintptr_t) "Ext 2";
 		} else {
 			return (uintptr_t) langGet(g_ControlStyleOptions[data->list.value]);
 		}
@@ -121,19 +137,46 @@ MenuItemHandlerResult menuhandlerControlStyleImpl(s32 operation, struct menuitem
 		data->list.groupstartindex = data->list.value * 4;
 		break;
 	case MENUOP_SET:
-		optionsSetControlMode(mpindex, data->list.value);
-		g_Vars.modifiedfiles |= MODFILE_GAME;
 #ifndef PLATFORM_N64
-		g_PlayerExtCfg[mpindex & 3].extcontrols = (data->list.value == CONTROLMODE_PC);
+		if (data->list.value >= CONTROLMODE_PC) {
+			g_PlayerExtCfg[mpindex & 3].extsticklayout = data->list.value - CONTROLMODE_PC;
+			optionsSetControlMode(mpindex, CONTROLMODE_PC);
+		} else {
+			optionsSetControlMode(mpindex, data->list.value);
+		}
+		{
+			const s32 ext = (data->list.value >= CONTROLMODE_PC);
+			if (g_PlayerExtCfg[mpindex & 3].extcontrols != ext) {
+				// Ext and the N64 styles need different button layouts
+				inputSetDefaultKeyBinds(mpindex & 3, !ext);
+			}
+			g_PlayerExtCfg[mpindex & 3].extcontrols = ext;
+		}
+		mainSaveConfig();
+#else
+		optionsSetControlMode(mpindex, data->list.value);
 #endif
+		g_Vars.modifiedfiles |= MODFILE_GAME;
 		break;
 	case MENUOP_GETSELECTEDINDEX:
 		data->list.value = optionsGetControlMode(mpindex);
+#ifndef PLATFORM_N64
+		if (data->list.value == CONTROLMODE_PC
+				&& g_PlayerExtCfg[mpindex & 3].extsticklayout == EXTSTICKLAYOUT_TWINSTICK) {
+			data->list.value = CONTROLMODE_PC + 1;
+		}
+#endif
 		g_Menus[g_MpPlayerNum].main.mpindex = mpindex;
 		break;
 	case MENUOP_LISTITEMFOCUS:
 		if (g_MenuData.root == MENUROOT_MAINMENU) {
-			g_Menus[g_MpPlayerNum].main.controlmode = data->list.value;
+			// Both Ext entries share the help panel for CONTROLMODE_PC.
+#ifndef PLATFORM_N64
+			if (data->list.value >= CONTROLMODE_PC) {
+				g_ControlStyleFocusedExtLayout = data->list.value - CONTROLMODE_PC;
+			}
+#endif
+			g_Menus[g_MpPlayerNum].main.controlmode = (data->list.value > CONTROLMODE_PC ? CONTROLMODE_PC : data->list.value);
 		}
 		break;
 	}
